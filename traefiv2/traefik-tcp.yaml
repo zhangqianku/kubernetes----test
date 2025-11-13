@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo-traefik
+  labels:
+    app: mongo-traefik
+spec:
+  selector:
+    matchLabels:
+      app: mongo-traefik
+  template:
+    metadata:
+      labels:
+        app: mongo-traefik
+    spec:
+      containers:
+      - name: mongo
+        image: mongo:4.0
+        ports:
+        - containerPort: 27017
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-traefik
+spec:
+  selector:
+    app: mongo-traefik
+  ports:
+  - port: 27017
+---
+# mongo-ingressroute-tcp.yaml
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: mongo-traefik-tcp
+spec:
+  entryPoints: #入口点定义，就相当于我们想通过什么端口去访问mongo
+    - mongo #这个时候就需要单独去定义一个mongo的入口点
+  routes: #redis->如果需要指定一个特定的域名，则需要配置对应的tls证书
+  - match: HostSNI(`*`)
+    services:
+    - name: mongo-traefik
+      port: 27017

@@ -1,0 +1,5 @@
+#如果需要用https来访问这个应用的话，就需要监听websecure这个入口点，创建自签名证书
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout tls.key -out tls.crt -subj "/CN=whoami.zhangqiankun.com"
+#whoami.zhangqiankun.com traefik.zhangqiankun.com
+#然后通过secret对象来引用证书文件
+kubectl create secret tls who-tls --cert=tls.crt --key=tls.key

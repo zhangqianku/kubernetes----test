@@ -1,0 +1,99 @@
+#除了灰度发布之外，Traefik 2.0 还引入了流量镜像服务，是一种可以将流入流量复制并同时将其发送给其他服务的方法，
+#镜像服务可以获得给定百分比的请求同时也会忽略这部分请求的响应。(这个功能还是比较好用的，用于测试场景,bug定位)
+apiVersion: v1
+kind: Service
+metadata:
+  name: v1
+spec:
+  ports:
+    - protocol: TCP
+      name: web
+      port: 80
+  selector:
+    app: v1
+---
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: v1
+  labels:
+    app: v1
+spec:
+  selector:
+    matchLabels:
+      app: v1
+  template:
+    metadata:
+      labels:
+        app: v1
+    spec:
+      containers:
+        - name: v1
+          image: nginx
+          ports:
+            - name: web
+              containerPort: 80
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: v2
+spec:
+  ports:
+    - protocol: TCP
+      name: web
+      port: 80
+  selector:
+    app: v2
+---
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: v2
+  labels:
+    app: v2
+spec:
+  selector:
+    matchLabels:
+      app: v2
+  template:
+    metadata:
+      labels:
+        app: v2
+    spec:
+      containers:
+        - name: v2
+          image: nginx
+          ports:
+            - name: web
+              containerPort: 80
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: TraefikService
+metadata:
+  name: app-mirror
+spec:
+  mirroring:
+    kind: Service #可选的，默认就是k8s的service
+    name: v1 # 直接发送 100% 的请求到 K8S 的 Service "v1"
+    port: 80
+    mirrors:
+    - name: v2 # 然后复制 50% 的请求到 v2
+      percent: 50
+      port: 80
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: mirror-ingress-route
+  namespace: default
+spec:
+  entryPoints:
+  - web
+  routes:
+  - match: Host(`mirror.qikqiak.com`)
+    kind: Rule
+    services:
+    - name: app-mirror
+      kind: TraefikService # 使用声明的 TraefikService 服务，而不是 K8S 的 Service

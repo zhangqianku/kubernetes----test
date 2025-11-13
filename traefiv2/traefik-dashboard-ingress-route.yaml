@@ -1,0 +1,14 @@
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: traefik-dashboard
+  namespace: kube-system
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`traefik.zhangqiankun.com`)
+      kind: Rule
+      services:
+        - name: api@internal  # 关键：使用特殊的内部服务
+          kind: TraefikService  # 添加这一行
