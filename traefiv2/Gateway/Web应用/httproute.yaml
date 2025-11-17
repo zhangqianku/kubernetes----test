@@ -1,0 +1,19 @@
+# cat gatewayapi-web-httproute.yaml
+apiVersion: networking.x-k8s.io/v1alpha1
+kind: HTTPRoute
+metadata:
+  name: nginx-web-gateway-api-route
+  labels:
+    app: gatewayweb
+spec:
+  hostnames:
+    - "nginx.kubemsb.com"
+  rules:
+    - matches:
+        - path:
+            type: Prefix
+            value: /
+      forwardTo:
+        - serviceName: nginx-web-gatewayapi-svc
+          port: 80
+          weight: 1

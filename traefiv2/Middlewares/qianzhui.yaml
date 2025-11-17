@@ -1,0 +1,41 @@
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami7-route
+spec:
+  entryPoints:
+  - web
+  routes:
+  - match: Host(`whoami7.coolops.cn`) && PathPrefix('/coolops')
+    kind: Rule
+    services:
+      - name: whoami
+        port: 80
+#带前缀
+
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: prefix-coolops-url-middleware
+spec:
+  stripPrefix:
+    prefixes:
+      - /coolops
+
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami7-route
+spec:
+  entryPoints:
+  - web
+  routes:
+  - match: Host(`whoami7.coolops.cn`) && PathPrefix('/coolops')
+    kind: Rule
+    services:
+      - name: whoami
+        port: 80
+    middlewares:
+    - name: prefix-coolops-url-middleware

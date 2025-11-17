@@ -1,0 +1,9 @@
+# vim traefik-configmap.yaml
+......
+    providers:
+      kubernetesCRD: ""
+      kubernetesingress: ""
+      kubernetesGateway: "" 添加此行
+    experimental: 添加此行
+      kubernetesGateway: true 添加此行
+......

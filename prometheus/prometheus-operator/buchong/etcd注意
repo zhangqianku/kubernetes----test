@@ -1,0 +1,2 @@
+修改etcd的配置文件改为（meteics）的地址为endpoints中的地址
+路径： /etc/kubernetes/manifests/

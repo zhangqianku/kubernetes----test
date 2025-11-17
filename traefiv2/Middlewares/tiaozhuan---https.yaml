@@ -1,0 +1,40 @@
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami-route-auto-tls
+spec:
+  entryPoints:
+  - websecure
+  routes:
+  - match: Host(`whoami3.coolops.cn`)
+    kind: Rule
+    services:
+      - name: whoami
+        port: 80
+  tls:
+    certResolver: coolops
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https-middleware
+spec:
+  redirectScheme:
+    scheme: https
+
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami3-route
+spec:
+  entryPoints:
+  - web
+  routes:
+  - match: Host(`whoami3.coolops.cn`)
+    kind: Rule
+    services:
+      - name: whoami
+        port: 80
+    middlewares:
+    - name: redirect-https-middleware

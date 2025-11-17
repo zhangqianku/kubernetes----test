@@ -1,0 +1,10 @@
+#创建Gateway API的GatewayClass
+apiVersion: networking.x-k8s.io/v1alpha1
+kind: GatewayClass
+metadata:
+  name: traefik
+spec:
+  controller: traefik.io/gateway-controller
+# kubectl get gatewayclass
+#NAME      CONTROLLER                      AGE
+#traefik   traefik.io/gateway-controller   2m59s

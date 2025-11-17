@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: svc1
+  namespace: kube-system
+spec:
+  ports:
+    - name: http
+      port: 80
+  selector:
+    app: v1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: svc2
+  namespace: kube-system
+spec:
+  ports:
+    - name: http
+      port: 80
+  selector:
+    app: v2

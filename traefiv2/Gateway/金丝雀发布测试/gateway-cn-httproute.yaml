@@ -1,0 +1,18 @@
+apiVersion: networking.x-k8s.io/v1alpha1
+kind: HTTPRoute
+metadata:
+  labels:
+    app: traefik
+  name: nginxweb-app
+  namespace: kube-system
+spec:
+  hostnames:
+    - canary.kubemsb.com
+  rules:
+    - forwardTo:
+        - port: 80
+          serviceName: svc1
+          weight: 3  # 3/4 的请求到svc1
+        - port: 80
+          serviceName: svc2
+          weight: 1  # 1/4 的请求到svc2
