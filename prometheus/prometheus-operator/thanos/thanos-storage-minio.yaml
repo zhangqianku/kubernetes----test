@@ -1,0 +1,10 @@
+type: s3
+config:
+  bucket: thanos
+  endpoints: 192.168.10.10:9000
+  access_key: BKIKJAA5BMMU2RHO6IBB
+  secret_key: V7f1CwQqAcwo80UEIJEjQ9GSrr12
+  insecure: tue
+  signature_version2: false
+
+  #kubectl create secret generic thanos-objectstorage --from-file=thanos.yaml=thanos-storage-minio.yaml -n monitoring

@@ -13,10 +13,10 @@ data:
       alertmanagers:
       - static_configs:
         - targets: ["localhost:9093"]
-    global:
-      scrape_interval: 15s
-      scrape_timeout: 10s
-      evaluation_interval: 1m
+    global:  #全局配置
+      scrape_interval: 15s #对监控目标收集的事件间隔
+      scrape_timeout: 10s  
+      evaluation_interval: 1m # 告警规则评估的间隔时间
     scrape_configs:
     - job_name: 'kubernetes-node'
       kubernetes_sd_configs:

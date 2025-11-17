@@ -1,0 +1,71 @@
+第一步：
+添加一块磁盘：
+然后：
+    wget https://dl.minio.io/server/minio/release/linux-amd64/minio
+    chmod +x minio
+    mv minio /usr/local/bin/
+    minio  --version
+第二步：准备对象存储磁盘（我添加的一块磁盘为/dev/sda）
+    # lsblk
+    我将创建一个新分区并将此磁盘挂载到/data目录：
+    # parted -s -a optimal -- /dev/sda mklabel gpt
+    # parted -s -a optimal -- /dev/sda mkpart primary 0% 100%
+    # parted -s -- /dev/sda align-check optimal 1
+    # mkfs.ext4 /dev/sda1
+    # echo "/dev/sda1 /zqk ext4 defaults 0 0" | sudo tee -a /etc/fstab
+    # mkdir /zqk
+    # mount -a
+    确认磁盘安装：
+    # df -h | grep /zqk
+第三步：启动Minio服务
+    对于使用systemd init系统运行系统的人，请创建用于运行Minio服务的用户和组：
+    # groupadd --system minio
+    # useradd -s /sbin/nologin --system -g minio minio
+
+    为/data/storage目录提供minio用户所有权：
+    # chown -R minio:minio /data/
+
+    为Minio创建systemd服务单元文件：
+    # vim /etc/systemd/system/minio.service
+    将以下内容添加到文件中：
+    [Unit]
+    Description=Minio
+    Documentation=https://docs.minio.io
+    Wants=network-online.target
+    After=network-online.target
+    AssertFileIsExecutable=/usr/local/bin/minio
+    [Service]
+    WorkingDirectory=/data
+    User=minio
+    Group=minio
+    EnvironmentFile=-/etc/default/minio
+    ExecStartPre=/bin/bash -c "if [ -z \"${MINIO_VOLUMES}\" ]; then echo \"Variable MINIO_VOLUMES not set in /etc/default/minio\"; exit 1; fi"
+    ExecStart=/usr/local/bin/minio server $MINIO_OPTS $MINIO_VOLUMES
+    # Let systemd restart this service always
+    Restart=always
+    # Specifies the maximum file descriptor number that can be opened by this process
+    LimitNOFILE=65536
+    # Disable timeout logic and wait until process is stopped
+    TimeoutStopSec=infinity
+    SendSIGKILL=no
+    [Install]
+    WantedBy=multi-user.target
+
+    创建Minio环境文件/etc/default/minio：
+    # mkdir -p /etc/default/
+    # vim /etc/default/minio
+    # Volume to be used for Minio server.
+    MINIO_VOLUMES="/data/storage"
+    # Use if you want to run Minio on a custom port.
+    MINIO_OPTS="--address :9000"
+    # Access Key of the server.
+    MINIO_ACCESS_KEY=BKIKJAA5BMMU2RHO6IBB         #长度至少为3个字符的访问密钥
+    # Secret key of the server.
+    MINIO_SECRET_KEY=V7f1CwQqAcwo80UEIJEjQ9GSrr12          #最少8个字符的密钥
+
+    重新加载systemd并启动minio服务：
+    # systemctl daemon-reload
+    # systemctl start minio
+
+访问：192.168.10.10:9000
+

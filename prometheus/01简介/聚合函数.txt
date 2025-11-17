@@ -1,0 +1,89 @@
+by子句：指定分组标签
+    # 示例1：按instance分组，计算各实例的文件系统可用空间总和
+    sum(node_filesystem_avail_bytes) by (instance)
+    # 示例2：按service和path分组，计算各接口的平均响应时间
+    avg(http_request_duration_seconds_sum / http_request_duration_seconds_count) by (service, path)
+without子句：排除标签分组
+    # 示例1：排除job标签，保留其他标签（如instance、mountpoint），计算可用空间总和
+    sum(node_filesystem_avail_bytes) without (device)
+    # 示例2：排除cpu标签，计算各实例的CPU使用率均值
+    avg(irate(node_cpu_seconds_total{mode="user"}[5m])) without (cpu)
+
+聚合函数全解析
+函数名	核心功能	返回类型	典型场景	关键备注
+sum()	样本值求和	即时向量/标量	集群总资源使用、服务总请求量	支持多标签分组求和
+avg()	样本值求平均	即时向量/标量	多实例指标均值、接口平均响应时间	受极端值影响，需结合分位数使用
+count()	统计分组内时间序列数量	即时向量/标量	运行中实例数、异常接口数	统计“序列数”而非“样本值总和”
+stddev()	计算标准差	即时向量/标量	指标波动程度分析（如响应时间稳定性）	值越大，数据波动越剧烈
+stdvar()	计算方差	即时向量/标量	数据离散度评估（如负载均衡度）	标准差的平方，反映整体离散程度
+min()	取样本最小值	即时向量	最低可用内存、最小接口响应时间	返回对应最小值的时间序列
+max()	取样本最大值	即时向量	最高CPU使用率、峰值网络吞吐量	返回对应最大值的时间序列
+topk(k, expr)	返回前k个最大样本值的序列	即时向量	高负载实例排序、慢接口定位	k为正整数，支持嵌套聚合
+bottomk(k, expr)	返回前k个最小样本值的序列	即时向量	闲置资源识别、低请求量接口筛选	k为正整数，可用于资源优化
+quantile(φ, expr)	返回指定分位数的值（0≤φ≤1）	即时向量/标量	响应时间分位值、负载分布分析	φ=0.95常用作“用户体验基准”
+count_values(lbl, expr)	统计样本值的出现次数	即时向量	状态码分布、实例健康状态统计	返回标签为“样本值”、值为“次数”的向量
+
+sum()：求和聚合的核心场景
+    # 1. 统计服务器集群的物理CPU核心总数
+    count(sum(node_cpu_seconds_total) by (cpu))
+    # 2. 统计5分钟内各微服务的HTTP请求总增量，按服务名分组
+    # increase()计算5分钟增量，sum()按service分组求和
+    sum(increase(http_requests_total[5m])) by (service)
+    # 3. 计算所有实例的内存使用总量（总内存-空闲内存）
+    sum(node_memory_MemTotal_bytes - node_memory_MemFree_bytes)
+avg()：均值统计
+    # 1. 统计不同机房API服务的平均网络延迟，按机房标签（room）分组
+    avg(net_response_time_seconds{job="api-service"}) by (room)
+    # 2. 计算所有实例5分钟内的平均CPU使用率，排除空闲状态（mode="idle"）
+    # 说明：irate()计算瞬时速率，避免因Counter重置导致的误差
+    avg(irate(node_cpu_seconds_total{mode='idle'}[5m])) by (cpu) * 100
+quantile()：分位数的关键应用
+    # 1. 按服务分组，计算各服务的95分位响应时间（排除极端慢请求的干扰）
+    #  响应时间=总耗时/请求数，再计算95分位值
+    quantile(0.95, http_request_duration_seconds_sum / http_request_duration_seconds_count) by (service)
+    # 2. 磁盘使用率分布分析, 计算各挂载点的99分位磁盘使用率，评估极端情况下的磁盘压力
+    quantile(0.95,(node_filesystem_size_bytes - node_filesystem_free_bytes)/node_filesystem_size_bytes * 100) by (mountpoint)
+topk()/bottomk()：排序筛选
+    # 1. 筛选CPU使用率前5的实例，定位高负载节点
+      # 先计算各实例非空闲CPU速率总和，再取前5
+    topk(5,sum(irate(node_cpu_seconds_total{mode!='idle'}[5m])) by (instance))
+
+    # 2. 筛选内存使用率最低的3个实例，判断是否存在闲置资源可优化
+    bottomk(3,(node_memory_MemTotal_bytes - node_memory_MemFree_bytes)/node_memory_MemTotal_bytes * 100)
+count_values()：状态分布统计
+    # 1. 统计200、404、500三种状态码的请求数分布，标签名为status_code
+    count_values("status_code", http_requests_total{status_code=~"200|404|500"})
+    # 2. 统计nodes任务下实例的健康状态（up=1为正常，up=0为异常）
+    count_values("health_status", up{job="nodes"})
+
+即时向量运算逻辑
+PromQL支持两个即时向量间的算术运算（如加减乘除）、比较运算（如>、<），核心通过“向量匹配”规则确定两个向量的关联关系，分为“一对一匹配”和“一对多/多对一匹配”。
+    一对一匹配:两个向量中“标签组合完全相同”的序列进行匹配，一对一执行运算。若标签不完全匹配，可通过ignoring（忽略指定标签）或on（仅保留指定标签）调整匹配范围。
+        # 1. 计算HTTP 500错误占总请求的比例，http_errors包含code标签，http_requests无code标签，需忽略code标签匹配
+        # 5分钟内500错误速率 / 总请求速率，忽略code标签
+        rate(http_errors{status_code="500"}[5m]) / ignoring(code) rate(http_requests[5m])
+        # 2. 按instance标签匹配总内存和空闲内存，计算各实例内存使用率
+        # # (总内存-空闲内存)/总内存 *100，仅按instance标签匹配
+        (node_memory_MemTotal_bytes - node_memory_MemFree_bytes) / on(instance) node_memory_MemTotal_bytes * 100
+    一对多/多对一匹配:当一个向量中的一个序列可匹配另一个向量中的多个序列时
+    group_left（左侧为“多”，右侧为“一”）
+    group_right（右侧为“多”，左侧为“一”）
+    定“多”的一侧，实现一对多或多对一运算（左多就是多对一，右多就是一对多）
+        # 1. 算各状态码（200、404、500）的请求占总请求的比例，左侧http_requests_total按service和status_code分组（多序列），右侧按service分组（单序列）
+        # 左侧多序列（service+status_code），右侧单序列（service），忽略status_code匹配
+        sum(rate(http_requests_total[5m])) by (service, status_code) / ignoring(status_code) group_left sum(rate(http_requests_total[5m])) by (service)
+        # 2. 判断各实例CPU使用率是否超过所在区域的阈值，左侧为各实例使用率（多序列，含instance和region标签），右侧为区域阈值（单序列，含region标签）
+        # 左侧多实例，右侧单区域阈值，按region标签匹配，右侧为多（通过group_right）
+        sum(irate(node_cpu_seconds_total{mode!="idle"}[5m])) by (instance, region) > on(region) group_right instance region_cpu_threshold
+        这个值region_cpu_threshold需要在配置文件中定义
+          - job_name: 'custom_thresholds'
+            static_configs:
+              - targets: ['127.0.0.1']
+                labels:
+                  region: 'cn-north'
+                metrics:
+                  - name: region_cpu_threshold
+                    value: 85
+group_left/group_right必选：当两个向量的标签基数不匹配时，必须指定group_left或group_right，否则会报错；
+标签保留：运算后保留“多”侧的标签，“一”侧的非匹配标签会被过滤；
+运算优先级：向量运算优先级高于聚合运算，建议通过括号控制运算顺序。

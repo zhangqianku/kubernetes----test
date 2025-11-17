@@ -1,0 +1,66 @@
+Prometheus是一款开源的监控系统，针对容器化环境提供了强大的支持，例如自动发现和监控。
+监控系统由多个组件组成，如图3.1prometheus架构
+主要包括一下部分：
+    1.采集层：
+        Exporter：采集各种应用和服务的指标数据并以HTTP方式暴露给Prometheus Server。Prometheus提供了大量
+            的Exporter，用于采集操作系统、数据库、Web服务器等领域的监控数据
+        Pushgateway：用于集中管理临时性和周期性任务的指标数据，并暴露给Prometheus Server
+    2.存储和处理层
+        数据存储：Prometheus Server是整个架构的核心，负责汇总来自Ecporter、Pushgateway以及其他程序提供的
+            指标数据，并将这些数据存储在本地磁盘上。
+        查询和分析：提供强大的PromQL查询语言，支持多维数据查询和分析
+    3，展示层
+        Web UI：内置的Web界面，可以对Prometheus进行基本的管理。
+        Grafana：提供对Grafana的支持，为用户呈现更丰富的图标和仪表盘
+        API clients
+    4.告警层
+        Altermanager：负责接收来自Prometheus Server的告警事件，根据预定义的策略将告警通知到不同的通讯软件。
+
+指标类型
+    一、Counter 计数器
+        Counter 用于保存单调递增型的数据；例如站点访问次数等。
+        一直增加，不支持减少，不能为负值。
+        重启进程后，会被重置回0。
+补充：
+rate：要求他的参数是一个区间向量，但他本身评估的是一个瞬时向量，所以rate()只能用在期望是瞬时向量的地方
+        eg. 1）通过 rate() 函数获取 HTTP 请求量的增长率：rate(http_requests_total[5m])
+            2）查询当前系统中，访问量前 10 的 HTTP 地址：topk(10, http_requests_total)
+    二、Gauge 仪表盘
+        Gauge是测量器类型  可增可减的仪表盘。
+        Gauge 用于存储有着起伏特征的指标数据，例如内存空闲大小等。侧重于反应系统的当前状态
+        可变大，可变小。
+        重启进程后，会被重置
+补充：
+    delta：可以获取样本在一段时间范围内的变化情况。比如计算CPU在两个小时内的差异
+    predtct_linear()：对数据的变化趋势进行预测，比如预测系统磁盘空间在4个小时之后的剩余情况
+        eg. 1.通过 PromQL 内置函数 delta() 可以获取样本在一段时间内的变化情况。
+            计算 CPU 温度在两小时内的差异：dalta(cpu_temp_celsius{host="zeus"}[2h])
+            2.还可以通过 PromQL 内置函数 predict_linear() 基于简单线性回归的方式，对样本数据的变化趋势做出预测。
+            基于 2 小时的样本数据，来预测主机可用磁盘空间在 4 个小时之后的剩余情况：predict_linear(node_filesystem_free{job="node"}[2h], 4 * 3600) < 0
+    三、Histogram 累积直方图
+        histogram是柱状图，在Prometheus系统的查询语言中，有三种作用：
+            在一段时间范围内对数据进行采样（通常是请求持续时间或响应大小等），并将其计入可配置的存储桶（bucket）中，后续可通过指定区间筛选样本，也可以统计样本总数，最后一般将数据展示为直方图。
+            对每个采样点值累计和（sum）
+            对采样点的次数累计和（count）
+        1）<basename>_bucket{le="<upper inclusive bound>"}  用来统计满足指标的情况
+            eg. # 在总共2次请求当中。http请求响应时间 <=0.005 秒 的请求次数为0
+                io_namespace_http_requests_latency_seconds_histogram_bucket{path="/",method="GET",code="200",le="0.005",} 0.0
+                # 在总共2次请求当中。http请求响应时间 <=0.01 秒 的请求次数为0
+                io_namespace_http_requests_latency_seconds_histogram_bucket{path="/",method="GET",code="200",le="0.01",} 0.0
+        2）<basename>_sum 值的总和
+            eg.# 实际含义： 发生的2次http请求总的响应时间为13.107670803000001 秒
+                io_namespace_http_requests_latency_seconds_histogram_sum{path="/",method="GET",code="200",} 13.107670803000001
+        3）<basename>_count 请求总数
+            eg.# 实际含义： 当前一共发生了2次http请求
+                io_namespace_http_requests_latency_seconds_histogram_count{path="/",method="GET",code="200",} 2.0
+    四、Summary 摘要
+        与Histogram类型类似，用于表示一段时间内的数据采样结果（通常是请求持续时间或响应大小等），但它是直接由被监测端自行聚合计算出分位数，并将计算结果响应给Prometheus Server的样本采集请求。它也有三种作用：
+            1）对于每个采样点进行统计，并形成分位图。（如：统计低于60分的同学比例，统计低于80分的同学比例，统计低于95分的同学比例）
+            2）统计班上所有同学的总成绩（sum）
+            3）统计班上同学的考试总人数（count）
+                1）<basename>{quantile="x"}            #统计样本值的分位数分布情况，分位数范围：0 ≤ x ≤ 1
+                2）<basename>_sum                    #统计所有观察值的总和_
+                3）<basename>_count                    #统计已观察到的事件计数值
+            #这 12 次 http 请求中有 50% 的请求响应时间是 3.052404983s
+        Histogram 与 Summary 的异同：
+            它们都包含了 <basename>_sum 和 <basename>_count 指标，Histogram 需要通过 <basename>_bucket 来计算分位数，而 Summary 则直接存储了分位数的值。
