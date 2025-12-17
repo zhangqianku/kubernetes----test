@@ -1,0 +1,40 @@
+fullnameOverride: logstash
+
+persistence:
+  enabled: true
+logstashConfig:
+  logstash.conf: |-
+    http.host: 0.0.0.0
+    xpack.monitoring.enabled: true  #因为前面我们的es默认开启了xpack，所以下面的配置一定要加上
+    xpack.monitoring.elasticsearch.hosts: ["http://elasticsearch-client:9200"]
+    xpack.monitoring.elasticsearch.username: "elastic"
+    xpack.monitoring.elasticsearch.pasword: "zqk123456"
+logstashPipeline:
+  logstash.conf: |
+    input {
+      kafka {
+        bootstrap servers => "kafka-0.kafka-headless.logging.svc.cluster.local:9092"
+        code => json
+        consumer_thread => 3
+        topics => ["messages"]
+      }
+    }
+    fileter{} #过滤配置（比如删除key，添加geoip等）
+    output{
+      elasticsearch {
+        hosts => ["elasticsearch-client:9200"]
+        user => "elastic"
+        password => "zqk123456"
+        index => "logstash-k8s-%(+YYYY.MM.dd)"
+      }
+      stdout {
+        codec => rubydebug
+      }
+    }
+
+volumeClaimTemplates:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: nfs-client
+  resources:
+    requests:
+      storage: 1Gi

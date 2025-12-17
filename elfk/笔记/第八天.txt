@@ -1,0 +1,557 @@
+昨日内容回顾:
+	- Kibana的RBAC的管理
+	- filebeat，logstash，kibana，postman，es-head，连接ES加密集群
+	
+[root@elk101.oldboyedu.com ~]# curl -u elastic:yinzhengjie 10.0.0.101:9200/_cat/nodes
+10.0.0.103 56 96 2 0.06 0.11 0.13 cdfhilmrstw * elk103.oldboyedu.com
+10.0.0.102 49 96 1 0.05 0.05 0.05 cdfhilmrstw - elk102.oldboyedu.com
+10.0.0.101 59 81 4 0.12 0.09 0.06 cdfhilmrstw - elk101.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+
+	- zookeeper单点部署
+	- zookeeper的集群部署
+	- zookeeper集群管理脚本
+	- zookeeper的命令行管理方式
+		- create 
+			-s
+			-e
+		- get
+		- delete
+		- deleteall
+		- set
+		- ls
+		- stat
+	- zookeeper的zkWeb管理方式
+	- kafka的单点部署
+	
+	
+修改zookeeper的堆内存大小:
+
+温馨提示:	修改zookeeper的堆内存大小，一般情况下，生产环境给到2G足以，如果规模较大可以适当调大到4G。
+
+
+	(1)查看zk默认的堆内存大小为1GB。
+[root@elk101.oldboyedu.com ~]# jmap -heap `jps | awk '/QuorumPeerMain/{print $1}'`
+
+
+	(2)配置ZK的堆内存
+[root@elk101.oldboyedu.com ~]# cat > /oldboyedu/softwares/zk/conf/java.env << 'EOF'
+export JAVA_HOME=/oldboyedu/softwares/jdk1.8.0_291
+export JVMFLAGS="-Xms256m -Xmx256m $JVMFLAGS"
+EOF
+
+
+	(3)将配置文件同步到集群的其他zk节点上
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /oldboyedu/softwares/zk/conf/java.env
+
+
+	(4)重启ZK集群
+[root@elk101.oldboyedu.com ~]# zkManager.sh restart
+
+
+	(5)验证堆内存
+[root@elk101.oldboyedu.com ~]# jmap -heap `jps | awk '/QuorumPeerMain/{print $1}'`
+	
+	
+	
+	
+	
+部署kafka集群:
+	(1)停止kafka单点服务
+[root@elk101.oldboyedu.com ~]# kafka-server-stop.sh 
+
+	(2)修改配置文件
+[root@elk101.oldboyedu.com ~]# yy /oldboyedu/softwares/kafka/config/server.properties 
+...
+# 唯一标识kafka节点的数字编号，随便写，同一个集群中节点的id编号不重复即可。
+broker.id=101
+# 指定kafka的数据存储路径。
+log.dirs=/oldboyedu/data/kafka
+# kafka连接zookeeper集群地址
+zookeeper.connect=10.0.0.101:2181,10.0.0.102:2181,10.0.0.103:2181/oldboyedu-linux85-kafka321
+
+
+	
+	(3)同步kafka软件包相关文件
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /oldboyedu/softwares/kafka
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /oldboyedu/softwares/kafka_2.13-3.2.1/
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /etc/profile.d/kafka.sh 
+
+	
+	(4)其他2个节点修改配置文件
+[root@elk102.oldboyedu.com ~]# vim /oldboyedu/softwares/kafka/config/server.properties 
+...
+broker.id=102
+
+
+[root@elk103.oldboyedu.com ~]# vim /oldboyedu/softwares/kafka/config/server.properties 
+...
+broker.id=103
+
+	
+	
+	(5)所有节点启动kafka环境
+[root@elk101.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+	
+	
+[root@elk102.oldboyedu.com ~]# source /etc/profile.d/kafka.sh 
+[root@elk102.oldboyedu.com ~]# 
+[root@elk102.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+
+
+[root@elk103.oldboyedu.com ~]# source /etc/profile.d/kafka.sh 
+[root@elk103.oldboyedu.com ~]# 
+[root@elk103.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+
+
+	(6)查看zookeeper的源数据
+[root@elk101.oldboyedu.com ~]# zkCli.sh -server 10.0.0.101:2181,10.0.0.102:2181,10.0.0.103:2181
+...
+ls /oldboyedu-linux85-kafka321/brokers/ids 
+
+	
+	
+	
+	
+kafka的常用术语:
+	kafka cluster（broker list）:
+		kafka集群。
+		
+	kafka Server (broker):
+		指的是kafka集群的某个节点。
+		
+	Producer:
+		生产者，即往kafka集群写入数据的角色。
+
+	Consumer:
+		消费者，即从kafka集群中读取数据的角色。一个消费者隶属于一个消费者组。
+		
+	Concumer Group:
+		消费者组，里面有一个或多个消费者。
+		
+	Topic:
+		主题，是一个逻辑概念，用于区分业务，一个主题最少要有1个分区和一个副本。
+		
+	Partition:
+		分区，分区可以暂时理解为分区编号。
+	
+	replica:
+		副本，副本是实际存储数据的地方，分为两种角色，即leader和follower。
+		   leader:
+				负责读写。
+		   follower:
+				负责从leader节点同步数据，无法对集群外部提供任何服务。当leader无法访问时，follower会接管leader的角色。
+		
+		AR:
+			所有的副本，包含leader和follower副本。
+		ISR:
+			表示和leader同步的所有副本集合。
+		OSR:
+			表示和leader不同步的所有副本即可。
+			
+	zookeeper集群:
+		kafka 0.9之前的版本维护消费者组的offset，之后kafka内部的topic进行维护。
+		协调kafka的leader选举，控制器协调者选举等....
+
+	
+client:
+    consumer API:
+        即消费者，指的是从boker拉取数据的角色。
+		每个消费者均隶属于一个消费者组(consumer Group)，一个消费者组内可以有多个消费者。
+		
+    producer API:
+		即生产者，指的是往broker写入数据的角色。
+		
+	admin API:
+		集群管理的相关API，包括topic，parititon，replica等管理。
+		
+	stream API:
+		数据流处理等API，提供给Spark，Flink，Storm分布式计算框架提供数据流管道。
+		
+	connect API:
+		连接数据库相关的API，例如将MySQL导入到kafka。
+		
+		
+
+		
+常见问题:
+Q1: 分区和副本有啥区别?
+	分区可以暂时理解为分区编号，它包含该分区编号的所有副本，和磁盘的分区没关系。
+	副本是实际存储数据的地方，
+	
+Q2: offset存储在kafka集群，客户端在kafka集群任意一个节点如何获取偏移量。
+	通过内部的消费者组的偏移量读取即可。（"__consumer_groups"）
+	
+	
+	
+
+
+
+topic管理:
+- 查看topic
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --list
+	查看topic列表，
+	
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --describe --topic oldboyedu-linux85
+	查看指定topic的详细信息。
+	
+	
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --describe 
+	查看所有的topic详细信息。
+
+
+- 创建topic
+	一个topic是生产者(producer)和消费者(consumer)进行逻辑的通信单元。
+	底层存储数据的是对应一个或多个分区(partition)副本(replica)。
+	
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --create  --partitions 3 --replication-factor 2 --topic oldboyedu-linux85
+
+	创建一个名为"oldboyedu-linux85"，分区数为3，副本数量为2的topic。
+	
+	
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --create  --partitions 3 --replication-factor 2 --topic oldboyedu-jiaoshi07
+
+	创建一个名为"oldboyedu-jiaoshi07"，分区数为3，副本数量为2的topic。
+	
+	
+- 修改topic（分区数量可以调大，但不可以调小!）
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --alter --topic oldboyedu-linux85 --partitions 5
+
+
+- 刪除topic
+[root@elk101.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092 --delete --topic oldboyedu-linux85 
+
+	
+kafka关于修改副本数和分区的数的案例实战：
+	https://www.cnblogs.com/yinzhengjie/p/9808125.html
+	
+	
+	
+- 创建生产者
+[root@elk102.oldboyedu.com ~]# kafka-console-producer.sh --bootstrap-server 10.0.0.103:9092 --topic oldboyedu-jiaoshi07
+
+
+
+- 创建消费者
+[root@elk103.oldboyedu.com ~]# kafka-console-consumer.sh --bootstrap-server 10.0.0.102:9092 --topic oldboyedu-jiaoshi07 --from-beginning
+
+ 
+ 
+- 消费者组案例
+	(1)创建topic
+[root@elk103.oldboyedu.com ~]# kafka-topics.sh --bootstrap-server 10.0.0.101:9092 --create  --partitions 3 --replication-factor 2 --topic oldboyedu-jiaoshi03
+	
+	(2)启动生产者
+[root@elk102.oldboyedu.com ~]# kafka-console-producer.sh --bootstrap-server 10.0.0.103:9092 --topic oldboyedu-jiaoshi03
+
+	
+	
+	(3)启动消费者加入同一个消费者组
+[root@elk101.oldboyedu.com ~]# kafka-console-consumer.sh --bootstrap-server 10.0.0.102:9092 --topic oldboyedu-jiaoshi03 --consumer-property group.id=linux85 --from-beginning
+
+
+[root@elk103.oldboyedu.com ~]# kafka-console-consumer.sh --bootstrap-server 10.0.0.102:9092 --topic oldboyedu-jiaoshi03 --consumer.config  /oldboyedu/softwares/kafka/config/consumer.properties --from-beginning
+
+	
+	
+	(4)测试
+在生产者端写入数据，观察消费者的输出即可。
+
+
+	(5)观察消费者组的详细信息
+[root@elk101.oldboyedu.com ~]# kafka-consumer-groups.sh --bootstrap-server 10.0.0.101:9092 --describe --group linux85
+
+	
+	
+彩蛋:
+	查看内置的"__consumer_offsets "的数据：
+[root@elk103.oldboyedu.com ~]# kafka-console-consumer.sh --bootstrap-server 10.0.0.101:9092  --topic __consumer_offsets  --formatter "kafka.coordinator.group.GroupMetadataManager\$OffsetsMessageFormatter" --from-beginning  | grep linux85
+
+	
+	
+kafka堆内存调优:
+	(1)修改启动脚本
+[root@elk101.oldboyedu.com ~]# vim `which kafka-server-start.sh ` +28
+...
+if [ "x$KAFKA_HEAP_OPTS" = "x" ]; then
+	...
+	# 将原有的注释掉
+	# export KAFKA_HEAP_OPTS="-Xmx1G -Xms1G"
+	export KAFKA_HEAP_OPTS="-server -Xmx256m -Xms256m -XX:PermSize=128m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:ParallelGCThreads=8 -XX:ConcGCThreads=5 -XX:InitiatingHeapOccupancyPercent=70"
+	
+    export JMX_PORT="8888"
+fi
+
+	(2)同步集群启动脚本
+[root@elk101.oldboyedu.com ~]# data_rsync.sh `which kafka-server-start.sh `
+	
+	
+	(3)重启kafka集群
+[root@elk101.oldboyedu.com ~]# kafka-server-stop.sh 
+[root@elk101.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+
+
+[root@elk102.oldboyedu.com ~]# kafka-server-stop.sh 
+[root@elk102.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+
+
+[root@elk103.oldboyedu.com ~]# kafka-server-stop.sh 
+[root@elk103.oldboyedu.com ~]# kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties 
+
+	
+	(4)验证kafka集群的内存大小
+[root@elk101.oldboyedu.com ~]# jmap -heap `jps | awk '/Kafka/{print $1}'`
+[root@elk102.oldboyedu.com ~]# jmap -heap `jps | awk '/Kafka/{print $1}'`
+[root@elk103.oldboyedu.com ~]# jmap -heap `jps | awk '/Kafka/{print $1}'`
+
+	
+	
+	
+	
+kafka开源监控组件-kafka-eagle
+- 启动kafka的JXM端口
+	(1)所有节点停止kafka
+kafka-server-stop.sh
+
+	(2)所有节点修改kafka的配置文件
+vim `which kafka-server-start.sh`
+...
+ #  export KAFKA_HEAP_OPTS="-Xmx1G -Xms1G"  # 注视掉该行，并将下面2行复制即可
+    export KAFKA_HEAP_OPTS="-server -Xmx256M -Xms256M -XX:PermSize=128m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:ParallelGCThreads=8 -XX:ConcGCThreads=5 -XX:InitiatingHeapOccupancyPercent=70"
+    export JMX_PORT="8888"
+
+	(3)所有节点启动kafka服务
+kafka-server-start.sh -daemon /oldboyedu/softwares/kafka/config/server.properties 
+
+
+- 启动zookeeper的JMX端口
+	(1)修改配置文件
+[root@elk101.oldboyedu.com ~]# vim /oldboyedu/softwares/zk/conf/zoo.cfg  
+# 添加下面的一行，启动zk的4字监控命令
+4lw.commands.whitelist=*
+
+
+	(2)修改zk的启动脚本
+[root@elk101.oldboyedu.com ~]# vim /oldboyedu/softwares/zk/bin/zkServer.sh +77
+...
+# 如果修改上面的方式不生效，则需修改zkServer.sh脚本中77行之后ZOOMAIN的值即可。
+ZOOMAIN="-Dzookeeper.4lw.commands.whitelist=* ${ZOOMAIN}"
+
+ 
+	(3)修改环境变量开启JMX
+[root@elk101.oldboyedu.com ~]# vim /oldboyedu/softwares/zk/bin/zkEnv.sh
+...
+JMXLOCALONLY=false
+JMXPORT=21812
+JMXSSL=false
+JMXLOG4J=false
+
+	
+	
+	(4)同步脚本
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /oldboyedu/softwares/zk/bin/zkServer.sh 
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /oldboyedu/softwares/zk/bin/zkEnv.sh 
+
+
+	(5)使用jconsole验证是否能连接JMX端口
+略。
+	
+	
+	
+- 安装MySQL
+	(1)安装mariadb
+[root@elk101.oldboyedu.com ~]# yum -y install mariadb-server
+
+	(2)配置mariadb的配置文件
+[mysqld]
+...
+# 关闭MySQL的反向解析功能
+skip-name-resolve=1
+
+
+
+	(2)启动服务并设置开机自启动
+[root@elk101.oldboyedu.com ~]# systemctl enable mariadb --now
+
+	(3)创建数据库
+[root@elk101.oldboyedu.com ~]# mysql
+...
+CREATE DATABASE oldboyedu_kafka DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+	4)创建授权用户
+CREATE USER admin IDENTIFIED  BY 'oldboyedu';
+GRANT ALL ON oldboyedu_kafka.* TO admin;
+SHOW GRANTS FOR admin;
+
+	(5)测试用户
+mysql -u admin -poldboyedu -h 10.0.0.102
+	
+	
+	
+- 部署kafka-eagle监控
+	(1)下载kafka-eagle软件
+[root@elk101.oldboyedu.com ~]# wget http://192.168.15.253/ElasticStack/day08-/softwares/kafka-eagle-bin-2.0.8.zip
+
+
+	(2)解压软件包
+[root@elk101.oldboyedu.com ~]# unzip kafka-eagle-bin-2.0.8.zip 
+[root@elk101.oldboyedu.com ~]# tar xf efak-web-2.0.8-bin.tar.gz -C /oldboyedu/softwares/
+
+
+	(3)修改配置文件
+[root@elk101.oldboyedu.com ~]# yy /oldboyedu/softwares/efak-web-2.0.8/conf/system-config.properties 
+...
+efak.zk.cluster.alias=oldboyedu-linux85
+oldboyedu-linux85.zk.list=10.0.0.101:2181,10.0.0.102:2181,10.0.0.103:2181/oldboyedu-linux85-kafka321
+oldboyedu-linux85.efak.broker.size=20
+kafka.zk.limit.size=32
+efak.webui.port=8048
+oldboyedu-linux85.efak.offset.storage=kafka
+oldboyedu-linux85.efak.jmx.uri=service:jmx:rmi:///jndi/rmi://%s/jmxrmi
+efak.metrics.charts=true
+efak.metrics.retain=15
+efak.sql.topic.records.max=5000
+efak.sql.topic.preview.records.max=10
+efak.topic.token=oldboyedu
+efak.driver=com.mysql.cj.jdbc.Driver
+efak.url=jdbc:mysql://10.0.0.101:3306/oldboyedu_kafka?useUnicode=true&characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull
+efak.username=admin
+efak.password=oldboyedu
+[root@elk101.oldboyedu.com ~]# 
+
+
+	(4)配置环境变量
+cat >> /etc/profile.d/kafka.sh <<'EOF'
+export KE_HOME=/oldboyedu/softwares/efak-web-2.0.8
+export PATH=$PATH:$KE_HOME/bin
+EOF
+source /etc/profile.d/kafka.sh
+
+	(5)修改堆内存大小
+[root@elk101.oldboyedu.com ~]# vim `which ke.sh `
+...
+export KE_JAVA_OPTS="-server -Xmx256m -Xms256m -XX:MaxGCPauseMillis=20 -XX:+UseG1GC -XX:MetaspaceSize=128m -XX:InitiatingHeapOccupancyPercent=35 -XX:G1HeapRegionSize=16M -XX:MinMetaspaceFreeRatio=50 -XX:MaxMetaspaceFreeRatio=80"	
+	
+	
+	(6)启动服务
+[root@elk101.oldboyedu.com ~]# ke.sh start
+
+  
+
+
+
+
+
+filebeat将数据写入到Kafka实战：
+[root@elk103.oldboyedu.com filebeat-7.17.5-linux-x86_64]# cat config/25-stdin-to-kafka.yaml
+filebeat.inputs:
+- type: stdin
+
+
+# 将数据输出到kafka
+output.kafka:
+  # 指定kafka主机列表
+  hosts:
+  - 10.0.0.101:9092
+  - 10.0.0.102:9092
+  - 10.0.0.103:9092
+  # 指定kafka的topic
+  topic: "oldboyedu-linux85-kafka"
+[root@elk103.oldboyedu.com filebeat-7.17.5-linux-x86_64]# 
+[root@elk103.oldboyedu.com filebeat-7.17.5-linux-x86_64]# ./filebeat -e -c config/25-stdin-to-kafka.yaml
+
+
+
+
+logstash从kafka拉取数据并解析json格式案例
+[root@elk101.oldboyedu.com ~]# cat  config/17-kafka-to-stdout.conf 
+input {
+  kafka {
+    # 指定kafka集群地址
+    bootstrap_servers => "10.0.0.101:9092,10.0.0.102:9092,10.0.0.103:9092"
+    # 指定消费的topic
+    topics => ["oldboyedu-linux85-kafka"]
+    # 指定消费者组
+    group_id => "oldboyedu-linux85-demo04"
+    # 指定消费的偏移量,"earliest"表示从头读取数据，"latest"表示从最新的位置读取数据.
+    auto_offset_reset => "earliest"
+  }
+}
+
+filter {
+  json {
+    # 对指定字段进行json格式解析。
+    source => "message"
+  }
+
+  mutate {
+     remove_field => [ "agent","log","input","host","ecs","tags" ]
+  }
+}
+
+
+output { 
+  stdout {} 
+}
+[root@elk101.oldboyedu.com ~]# 
+
+
+
+	
+	
+今日作业:
+	(1)完成课堂的所有练习并整理思维导图;
+	(2)使用zabbix监控zookeeper和kafka集群;
+	
+	
+
+明日环境准备:
+	(1)主机集群地址:
+10.0.0.231 k8s231.oldboyedu.com
+10.0.0.232 k8s232.oldboyedu.com
+10.0.0.233 k8s233.oldboyedu.com
+
+	(2)配置说明如下
+内存：4G
+CPU: 2C
+DISK: 20G+
+
+
+	(3)准备一台harbor服务器（1c2G足以）
+要求是使用https认证。服务器地址为: "https://habor.oldboyedu.com"
+	
+	
+	
+	
+扩展作业:
+	(1)使用ansible一键构建zookeeper和kafka集群;
+	(2)使用docker一键构建elasticstack架构体系,要求镜像命名规则如下:
+		- oldboyedu-es:v0.1
+		- oldboyedu-logstash:v0.1
+		- oldboyedu-filebeat:v0.1
+		- oldboyedu-kibana:v0.1
+		- oldboyedu-zookeeper:v0.1
+		- oldboyedu-kafka:v0.1
+	使用docker-compose一键构建即可。
+
+
+
+
+[root@elk103.oldboyedu.com ~]# docker network ls
+	查看自定义网络
+	
+[root@elk103.oldboyedu.com ~]# docker network create oldboyedu-linux85
+	创建自定义网络
+	
+[root@elk103.oldboyedu.com ~]# docker network inspect oldboyedu-linux85
+	查看自定义网络的详细信息。
+	
+[root@elk103.oldboyedu.com ~]# docker network create --subnet 172.31.0.0/16 --ip-range 172.31.200.0/24 --gateway 172.31.0.254 test02
+
+	创建网络时，可以自定义网段，分配容器的网段地址及网关地址。
+
+[root@elk103.oldboyedu.com ~]# docker run --network test02 --rm --name myweb -d nginx:1.22.1-alpine 
+	启动容器时指定自定义网络。
+
+	参考链接:
+		https://gitee.com/jasonyin2020/docker-compose/tree/master

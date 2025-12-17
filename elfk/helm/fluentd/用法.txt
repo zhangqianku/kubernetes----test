@@ -1,0 +1,188 @@
+fluentd是一个开源的日志收集系统，能够收集各式各样的日志, 并将日志转换成方便机器处理的json格式。
+fluentd是一个高效的日志聚合器，有Ruby编写，并且可以很好地扩展。对于大部分企业来说，Fluentd足够高效并且
+  消耗的资源相对较少，另一个工具是Fluentd-bit更轻量级，占用资源更少，但是插件相对Fluntd来说不够丰富，所以
+  整体来说，Fluentd更加成熟，使用更加广泛。
+工作原理
+    Fluentd通过一组给定的数据源抓取日志数据，处理后（转换成结构化的数据格式）将他们转发给其他服务，比如Es、
+        对象存储等。Fluentd支持超过300个日志存储和分析服务。首先，Fluentd从多个日志源获取数据，结构化
+        并且标记这些数据，然后根据匹配的标签将数据发送到多个目标服务中去
+ 比如我们这里为了收集kubernetes节点上所有容器日志，就需要做如下的日志源配置：
+    <source>
+        @id fluentd-containers.log
+        @type tail #Fluentd内置的输入方式，其原理是不停地从源文件中获取新的日志
+        path /var/log/containers/*.log #挂载的服务器docker容器日志地址
+        tag raw.kubernetes.* #设置日志标签
+        read_from_head true
+        <parse> #多行和石化成JSON
+            @type multi_format  #使用mutil-format-parser解析器插件
+            <pattern>
+                format json #JSON解析器
+                time_key time #指定时间时间的时间字段
+                time_format %Y-%m-%dT%H:%M:%S.%NZ #时间格式
+            </pattern>
+            <pattern>
+                format /^(?<time>.+)(?<stream>stdout|stder) [^ ]* (?<log>.*)$/
+                time_format %Y-%m-%dT%H:%M:%S.%N%:Z
+            </pattern>
+        </parse>
+    </source>
+    #在日志端输出中检测异常（多行日志），并将其作为一条日志转发
+   <match raw.kubernetes.**> #匹配tag为raw.kubernetes.**日志信息
+        @id raw.kubernetes
+        @type detect_exceptions #使用detect_exceptions插件处理异常栈信息
+        remove_tag_prefix raw #移除raw前缀
+        message log
+        multiline_flush_interval 5
+   </match>
+   <filter **> #日志拼接
+        @id filter_concat
+        @type concat
+        key message
+        multiline_end_regexp /\n$/ #以换行符拼接
+   </filter>
+   #添加kubernetesmetadata数据
+   <filter kubernetes.**>
+        @id filter_kubernetes_metadata
+        @type kubernetes_metadata
+   </filter>
+ 路由配置：上面是日志源的设置，
+    <match **>
+        @id elasticsearch
+        @type elasticsearch
+        @log_level info
+        include_tag_key true
+        type_name fluentd
+        host "{#ENV['OUTPUT_HOST']}"
+        port "{#ENV['OUTPUT_PORT']}"
+        logstash_format true
+        <buffer>
+            @type file
+            path /var/log/fluentd-buffers/kubernetes.system.buffer
+            flush_mode interval
+            retry_type exponential_backoff
+            flush_thread_count 2
+            flush_interval 5s
+            retry_forever
+            retry_max_interval 30
+            chunk_limit_size "{#ENV['OUTPUT_BUFFER_CHUNK_LIMIT']}"
+            queue_limit_length "#ENV{'OUTPUT_BUFFER_QUEUE_LIMIT'}"
+            overflow_action block
+        </buffer>
+    </match>
+过滤：由于kubernetes集群中应用太多，也还有很多历史数据，所以我们可以只将某些应用的日志进行收集，比如我们
+    只采集具有logging=true这个Label标签的Pod日志，这时需要filter
+    #删除无用的属性
+    <filter kubernetes.**>
+        @type record_transformer
+        remove_keys
+    $.docker.container_id,$.kuernetes.container_image_id,$.kubernetes.pod_id,$.kubernetes.namespace_id,$.kuberetes.master_url,$.kubernetes.labels.pod-template-hash
+    </filter>
+    #只保留具有logging=true标签的Pod日志
+    <filter>
+        @id filter_log
+        @type grep
+        <regexp>
+            key $.kubernetes.labels.logging
+            pattern ^true$
+        </regexp>
+    </filter>
+    <source>
+        @type http
+        port 8888
+        bind 0.0.0.0
+    </source>
+    <match test.cycle>
+        @type stdout
+    </match>
+#解释：
+source部分使用了http输入插件，在8888端口启动一个web服务用于收集日志
+match部分定义只要日志匹配test.cycle标签，就将日志输出到标准输出
+
+Fluentd事件的生命周期
+    Fluentd是一个日志收集系统，那么一条日志消息，在Fluentd里就认为是一个事件(Event)。
+事件结构
+    Fluentd的事件由下面三部分组成：
+        标签(tag): 用于说明这个事件是哪里产生的，可用于后面的事件路由
+        时间(time): 事件是什么时候发生的，时间格式为: Epoch time, 即Unix时间戳
+        记录(record): 事件内容本身，JSON格式
+    所有的输入插件都需要解析原始日志，生成满足上面结构的事件字段，比如，一条Apache的访问日志:
+        192.168.0.1 - - [28/Feb/2013:12:00:00 +0900] "GET / HTTP/1.1" 200 777
+            tag: apache.access # 由配置文件指定
+            time: 1362020400   # 28/Feb/2013:12:00:00 +0900
+            record: {"user":"-","method":"GET","code":200,"size":777,"host":"192.168.0.1","path":"/"}
+事件的处理流程：
+    当fluentd收到一个事件之后，会经过一系列的处理流程:
+        如修改事件的相关字段
+        过滤掉一些不关心的事件
+        路由事件输出到不同的地方
+        下面将一一介绍介绍事件的处理流程
+    过滤器(Filter）
+        <source>
+          @type http
+          port 8888
+          bind 0.0.0.0
+        </source>
+
+        <filter test.cycle>
+          @type grep
+          <exclude>
+            key action
+            pattern ^logout$
+          </exclude>
+        </filter>
+
+        <match test.cycle>
+          @type stdout
+        </match>
+上面的示例配置了让我们直接过滤掉用户logout的事件。
+        $ curl -i -X POST -d 'json={"action":"login","user":2}' http://localhost:8888/test.cycle
+        HTTP/1.1 200 OK
+        Content-type: text/plain
+        Connection: Keep-Alive
+        Content-length: 0
+
+        $ curl -i -X POST -d 'json={"action":"logout","user":2}' http://localhost:8888/test.cycle
+        HTTP/1.1 200 OK
+        Content-type: text/plain
+        Connection: Keep-Alive
+        Content-length: 0
+可以看到只输出了用户login的事件，logout事件被过滤掉了。
+    标识符(Labels)
+        从前面的例子里，我们可以看到，fluentd的处理流程是根据我们在配置文件中的定义，从上到下依次执行的。假如我们在配置文件里定义了比较多输入源，不同的输入源需要使用不同的filters时，如果仍然按照从上到下执行的顺序的话，由于不同的处理需求，我们的配置文件可能变得非常复杂。
+        通过label，我们可以为不同的输入源指定不同的处理流程，示例如下:
+        $ cat etc/fluentd_labels.conf
+
+            <source>
+              @type http
+              bind 0.0.0.0
+              port 8888
+              @label @STAGING  # 注意这里我们添加了label
+            </source>
+
+            <filter test.cycle>
+              @type grep
+              <exclude>
+                key action
+                pattern ^login$
+              </exclude>
+            </filter>
+
+            <label @STAGING>
+              <filter test.cycle>
+                @type grep
+                <exclude>
+                  key action
+                  pattern ^logout$
+                </exclude>
+              </filter>
+
+              <match test.cycle>
+                @type stdout
+              </match>
+            </label>
+    缓冲区(Buffers)
+        在前面的例子中，我们使用的都是stdout这样一个没有缓冲区的输出，在生产环境中，我们用到的输出基本都是有缓冲区 的,比如s3, forward,mongodb等，这些输出插件在收到事件之后，会将事件先保存到缓冲区，然后等满足特定条件之后，再将事件输出到目标输出。
+
+affinity: soft
+tolerations:
+ - operator: "Exists"

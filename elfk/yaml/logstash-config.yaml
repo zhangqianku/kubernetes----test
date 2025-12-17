@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-config
+  namespace: logging
+data:
+  logstash.yml: |
+    http.host: "0.0.0.0"
+    path.config: /usr/share/logstash/config/conf.d/*.conf
+    config.reload.automatic: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-filter-config
+  namespace: logging 
+data:
+  k8s.conf: |
+    input {
+      beats {
+        host => "0.0.0.0"
+        port => 5044
+      }
+    }
+    filter {
+      # 根据日志路径，正则提取出命名空间、Deployment名称和容器名称
+      grok {
+        match => { "[file][path]" => "/data/logs/(?<kubernetes.namespace>.*)_(?<kubernetes.deployment.name>.*)-(?<rs-random>[a-z0-9]{9,10}-[a-z0-9]{5})_(?<kubernetes.container.name>.*)/" }
+      } 
+      # 生成Pod名称
+      mutate {
+        add_field => ["kubernetes.pod.name", "%{kubernetes.deployment.name}-%{rs-random}"]
+        remove_field => ["rs-random"]
+      } 
+    }
+    output {
+      if [fields][type] == "container-stdout" {
+         elasticsearch {
+           hosts => ["http://elasticsearch:9200"]
+           index => "k8s-pod-stdout-%{+YYYY.MM.dd}"
+           action => "create"
+         }
+      } else if [fields][type] == "container-logfile" {
+        elasticsearch {
+          hosts => ["http://elasticsearch:9200"]
+          index => "k8s-pod-logfile-%{+YYYY.MM.dd}"
+          action => "create"
+        }
+      } else {
+        elasticsearch {
+          hosts => ["http://elasticsearch:9200"]
+          index => "unknown-%{+YYYY.MM}"
+          action => "create"
+        }
+      }
+    }

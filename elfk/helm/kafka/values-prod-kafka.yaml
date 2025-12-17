@@ -1,0 +1,16 @@
+persistence:
+  enabled: true
+  storageClass: nfs-clients
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+MountPath: /bitnami/kafka
+
+zookeeper:
+  enabled: true
+  persistence:
+    enabled: true
+  storageClass: "nfs-clients"
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi

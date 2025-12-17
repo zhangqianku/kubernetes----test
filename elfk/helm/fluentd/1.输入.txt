@@ -1,0 +1,30 @@
+一.http
+    Input 插件允许你通过 HTTP 请求发送事件。使用这个插件，你可以轻松启动一个 REST 端点来收集数据。
+    案例：
+        <source>
+          @type http
+          port 9880
+          bind 0.0.0.0
+          body_size_limit 32m
+          keepalive_timeout 10s
+        </source>
+      参数：
+      port                  端口
+      bind                  要绑定的地址
+      body_size_limit POST  提交元素的大小限制。
+      keepalive_timeout     保持连接活跃的超时时间。
+      add_http_headers      向记录 HTTP_ 添加前缀头
+      add_remote_addr       添加远程地址
+      cors_allow_origins    将域名列入 CORS 白名单。
+      cors_allow_credentials 添加 Access-Control-Allow-Credentials 头。当请求的凭据模式为 .include 时，需要这个头。一个使用场景的例子是使用 Beacon API，它的请求模式总是 .include。
+      respond_with_empty_img 响应一个 1x1 像素的空 GIF 图像（而不是空字符串）。
+    <transport>部分  本节用于设置 TLS 传输或一些通用传输配置。
+        linger_timeout 设置 .SO_LINGER 的超时时间（秒）
+            <transport tcp>
+              linger_timeout 1
+            </transport>
+      TLS 配置
+        <transport tls>
+          cert_path /path/to/fluentd.crt
+          # other parameters
+        </transport>

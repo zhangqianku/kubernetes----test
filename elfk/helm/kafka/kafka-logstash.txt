@@ -1,0 +1,111 @@
+对于大规模集群来说，日志数据量是非常巨大的，如果直接通过fluentd将日志打入es，对es来说压力是巨大的，我们可以
+    在中间加一层消息中间件来缓解ES的压力。一般情况下我们会使用kafka，然后直接使用kafka-connect-elasticsearch
+    这样的工具将数据打入es，也可以在加一层logstash去消费kafka的数据，然后通过logstash把数据存入es，这里我们使用
+    logstash这种模式对日志收集进行优化
+首先在kubernetes集群中安装kafka，同样使用helm安装
+
+```
+helm repo add bitnami https://charts.bitnami.com/bitnami
+helm repo update
+```
+
+首先使用helm pull拉取chart并解压
+
+```
+helm pull bitnami/kafka --untar --version 12.17.5
+cd kafka
+```
+
+这里面我们指定使用一个StorageClass来提供持久化存储，在Chart目录下面创建用于
+
+安装的values文件
+
+```
+# values-prod.yaml
+persistence:
+  persistence:
+  enabled: true
+  storageClass: nfs-clients
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+MountPath: /bitnami/kafka
+
+zookeeper:
+  enabled: true
+  persistence:
+    enabled: true
+  storageClass: "nfs-clients"
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi
+```
+
+执行：
+
+```
+helm upgrade --install kafka --namespace logging -f values-prod.yaml .
+```
+
+然后编写配置文件看fluentd-configmap-kafka.yaml
+
+测试helm部署完后会有显示
+
+然后部署logstash
+
+虽然数据kafka到es的方式多种多样，这里采用更流行的logstash方案，上面我们已经将日志从fluentd采集输出到kafka中去了，，接下载logstash来连接kafka与es间的日志数据
+
+首先使用helm pull拉取Chart并解压
+
+```
+helm pull elastic/logstash --untar --version 7.12.0
+cd logstash
+```
+
+同样创建用于安装的Values
+
+```
+# values-prod.yaml
+fullnameOverride: logstash
+persistence:
+  enabled: true
+logstashConfig:
+  logstash.conf: |-
+    http.host: 0.0.0.0
+    xpack.monitoring.enabled: true  #因为前面我们的es默认开启了xpack，所以下面的配置一定要加上
+    xpack.monitoring.elasticsearch.hosts: ["http://elasticsearch-client:9200"]
+    xpack.monitoring.elasticsearch.username: "elastic"
+    xpack.monitoring.elasticsearch.pasword: "zqk123456"
+logstashPipeline:
+  logstash.conf: |
+    input {
+      kafka {
+        bootstrap servers => "kafka-0.kafka-headless.logging.svc.cluster.local:9092"
+        code => json
+        consumer_thread => 3
+        topics => ["messages"]
+      }
+    }
+    fileter{} #过滤配置（比如删除key，添加geoip等）
+    output{
+      elasticsearch {
+        hosts => ["elasticsearch-client:9200"]
+        user => "elastic"
+        password => "zqk123456"
+        index => "logstash-k8s-%(+YYYY.MM.dd)"
+      }
+      stdout {
+        codec => rubydebug
+      }
+    }
+
+volumeClaimTemplates:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: nfs-client
+  resources:
+    requests:
+      storage: 1Gi
+```
+
+
+

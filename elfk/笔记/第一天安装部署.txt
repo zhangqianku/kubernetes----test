@@ -1,0 +1,583 @@
+单点部署:
+	(1)下载ES软件包
+https://www.elastic.co/cn/downloads
+
+	(3)安装es
+rpm -ivh elasticsearch-7.17.5-x86_64.rpm 
+
+	(4)修改es的配置文件
+vim /etc/elasticsearch/elasticsearch.yml 
+...
+# ES服务监听对外暴露服务的地址
+network.host: 0.0.0.0
+# 指定ES集群的节点IP
+discovery.seed_hosts: ["10.0.0.101"]
+# 指定参与master选举的节点
+cluster.initial_master_nodes: ["10.0.0.101"]
+
+
+	(5)启动ES服务
+systemctl enable --now elasticsearch
+
+
+	(6)验证节点是否正常工作
+[root@elk101.oldboyedu.com ~]# ss -ntl
+...
+LISTEN      0      128                                             [::]:9200                                                        [::]:*                  
+LISTEN      0      128                                             [::]:9300                                                        [::]:*                        
+[root@elk101.oldboyedu.com ~]# 
+
+
+面试题1:
+	9200端口作用:
+		对ES集群外部提供http/https服务。可以理解为对客户端提供服务。
+
+	9300端口作用:
+		对ES集群内部进行数据通信传输端口。走的时候tcp协议。
+		
+		
+	(7)客户端验证
+curl 10.0.0.101:9200
+		
+		
+如果遇到集群的uuid为"_na_"情况时，可以执行如下操作:
+	systemctl stop elasticsearch.service
+	rm -rf /var/lib/elasticsearch/* /var/log/elasticsearch/* /tmp/*
+	systemctl start elasticsearch.service
+	curl 10.0.0.101:9200
+
+	
+	
+	
+集群部署:
+	(1)下载ES软件包
+https://www.elastic.co/cn/downloads
+
+
+
+	(3)所有节点安装es
+rpm -ivh elasticsearch-7.17.5-x86_64.rpm 
+
+	(4)elk101.oldboyedu.com做数据清空
+systemctl stop elasticsearch.service
+rm -rf /var/lib/elasticsearch/* /var/log/elasticsearch/* /tmp/*	
+	
+	
+	(5)修改es的配置文件
+vim /etc/elasticsearch/elasticsearch.yml 
+...
+# 指定ES集群的名称
+cluster.name: oldboyedu-linux85
+# ES服务监听对外暴露服务的地址
+network.host: 0.0.0.0
+# 指定ES集群的节点IP
+discovery.seed_hosts: ["10.0.0.101","10.0.0.102","10.0.0.103"]
+# 指定参与master选举的节点
+cluster.initial_master_nodes: ["10.0.0.101","10.0.0.102","10.0.0.103"]
+
+
+	(6)将配置文件分发到其他两个节点
+scp /etc/elasticsearch/elasticsearch.yml  10.0.0.102:/etc/elasticsearch/elasticsearch.yml
+scp /etc/elasticsearch/elasticsearch.yml  10.0.0.103:/etc/elasticsearch/elasticsearch.yml
+
+
+	(6)所有节点启动ES服务
+systemctl enable --now elasticsearch
+
+
+	(7)验证ES集群节点是否正常工作
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:9200/_cat/nodes
+10.0.0.103 11 71 51 1.28 0.38 0.13 cdfhilmrstw - elk103.oldboyedu.com
+10.0.0.102 15 73 46 1.10 0.34 0.12 cdfhilmrstw - elk102.oldboyedu.com
+10.0.0.101  6 92  1 0.07 0.11 0.12 cdfhilmrstw * elk101.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:9200/_cat/nodes?v
+ip         heap.percent ram.percent cpu load_1m load_5m load_15 m node.role   master name
+10.0.0.103           12          71   0    0.72    0.34     0.13 cdfhilmrstw -      elk103.oldboyedu.com
+10.0.0.102           16          73   0    0.61    0.31     0.12 cdfhilmrstw -      elk102.oldboyedu.com
+10.0.0.101            7          92   0    0.04    0.10     0.11 cdfhilmrstw *      elk101.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+
+
+
+
+基于二进制部署ElasticSearch：
+	(1)elk101配置集群免密登录及同步脚本
+		1.1 修改主机列表
+cat >> /etc/hosts <<'EOF'
+10.0.0.101 elk101.oldboyedu.com
+10.0.0.102 elk102.oldboyedu.com
+10.0.0.103 elk103.oldboyedu.com
+EOF
+
+		1.2 elk101节点上生成密钥对
+ssh-keygen -t rsa -P '' -f ~/.ssh/id_rsa -q
+
+		1.3 elk101配置所有集群节点的免密登录
+for ((host_id=101;host_id<=103;host_id++));do ssh-copy-id elk${host_id}.oldboyedu.com ;done
+
+		1.4 链接测试
+ssh 'elk101.oldboyedu.com'
+ssh 'elk102.oldboyedu.com'
+ssh 'elk103.oldboyedu.com'
+
+		1.5 所有节点安装rsync数据同步工具
+yum -y install rsync
+
+		1.6 编写同步脚本
+cat > /usr/local/sbin/data_rsync.sh <<'EOF'
+#!/bin/bash
+# Auther: Jason Yin
+
+if  [ $# -ne 1 ];then
+   echo "Usage: $0 /path/to/file(绝对路径)"
+   exit
+fi 
+
+# 判断文件是否存在
+if [ ! -e $1 ];then
+    echo "[ $1 ] dir or file not find!"
+    exit
+fi
+
+# 获取父路径
+fullpath=`dirname $1`
+
+# 获取子路径
+basename=`basename $1`
+
+# 进入到父路径
+cd $fullpath
+
+for ((host_id=102;host_id<=103;host_id++))
+  do
+    # 使得终端输出变为绿色
+    tput setaf 2
+    echo ===== rsyncing elk${host_id}.oldboyedu.com: $basename =====
+    # 使得终端恢复原来的颜色
+    tput setaf 7
+    # 将数据同步到其他两个节点
+    rsync -apz $basename  `whoami`@elk${host_id}.oldboyedu.com:$fullpath
+    if [ $? -eq 0 ];then
+      echo "命令执行成功!"
+    fi
+done
+EOF
+
+
+		1.7 给脚本授权
+chmod +x /usr/local/sbin/data_rsync.sh
+	
+	
+	
+	
+	(2)elk101下载ES软件包
+curl -o elasticsearch-7.17.5-linux-x86_64.tar.gz http://192.168.15.253/ElasticStack/softwares/binary/elasticsearch-7.17.5-linux-x86_64.tar.gz
+	
+	
+	(3)所有节点创建运行ES服务的用户
+useradd -u 2023 oldboyedu
+	
+	(4)elk101创建ElasticSearch的工作目录
+		4.1 可以如下操作
+mkdir -pv /oldboyedu/{data,logs,softwares}/es7
+chown oldboyedu:oldboyedu -R /oldboyedu/{softwares,data,logs}/es7/
+ll /oldboyedu/{data,logs,softwares}/es7 -d
+
+		4.2 也可以如下操作（推荐）
+install -d /oldboyedu/{data,logs,softwares}/es7 -o oldboyedu -g oldboyedu
+ 
+
+	(5)elk101解压软件包
+tar xf elasticsearch-7.17.5-linux-x86_64.tar.gz -C /oldboyedu/softwares/es7/
+
+	(6)elk101修改配置文件
+[root@elk101.oldboyedu.com ~]# yy /oldboyedu/softwares/es7/elasticsearch-7.17.5/config/elasticsearch.yml 
+cluster.name: oldboyedu-linux85-binary
+path.data: /oldboyedu/data/es7
+path.logs: /oldboyedu/logs/es7
+network.host: 0.0.0.0
+discovery.seed_hosts: ["elk101.oldboyedu.com","elk102.oldboyedu.com","elk103.oldboyedu.com"]
+cluster.initial_master_nodes: ["elk101.oldboyedu.com","elk102.oldboyedu.com","elk103.oldboyedu.com"]
+[root@elk101.oldboyedu.com ~]# 
+
+
+	(7)elk101同步程序目录
+[root@elk101.oldboyedu.com ~]# data_rsync.sh  /oldboyedu
+
+
+	(8)elk101节点针对ES基础调优
+		8.1 修改文件打开数量上线，修改后需要断开会话
+[root@elk101.oldboyedu.com ~]# cat /etc/security/limits.d/es7.conf
+*	soft	nofile	65535
+*	hard	nofile	131070
+*	hard	nproc	8192
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# ulimit -Sn
+65535
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# ulimit -Hn
+131070
+[root@elk101.oldboyedu.com ~]# 
+
+		8.2 调大内核虚拟内存映射值
+[root@elk101.oldboyedu.com ~]# cat  /etc/sysctl.d/es.conf
+vm.max_map_count=524288
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# sysctl -q vm.max_map_count
+vm.max_map_count = 65530
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# sysctl -f  /etc/sysctl.d/es.conf
+vm.max_map_count = 524288
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# sysctl -q vm.max_map_count
+vm.max_map_count = 524288
+[root@elk101.oldboyedu.com ~]# 
+
+		8.3 同步调优文件
+[root@elk101.oldboyedu.com ~]# data_rsync.sh  /etc/sysctl.d/es.conf
+[root@elk101.oldboyedu.com ~]# data_rsync.sh  /etc/security/limits.d/es7.conf 
+[root@elk101.oldboyedu.com ~]# data_rsync.sh /etc/hosts
+
+
+	
+	
+	(9)所有节点启动服务
+		9.1 先断开连接
+让文件打开数量上限生效。
+
+		9.2 使得内核参数生效
+sysctl -f  /etc/sysctl.d/es.conf
+
+		9.3 后台启动es服务
+su oldboyedu -c '/oldboyedu/softwares/es7/elasticsearch-7.17.5/bin/elasticsearch -d'
+
+
+
+	(10)验证服务是否正常
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:9200
+{
+  "name" : "elk101.oldboyedu.com",
+  "cluster_name" : "oldboyedu-linux85-binary",
+  "cluster_uuid" : "l0Vl0fYMSmSun_Mnv3dH7g",
+  "version" : {
+    "number" : "7.17.5",
+    "build_flavor" : "default",
+    "build_type" : "tar",
+    "build_hash" : "8d61b4f7ddf931f219e3745f295ed2bbc50c8e84",
+    "build_date" : "2022-06-23T21:57:28.736740635Z",
+    "build_snapshot" : false,
+    "lucene_version" : "8.11.1",
+    "minimum_wire_compatibility_version" : "6.8.0",
+    "minimum_index_compatibility_version" : "6.0.0-beta1"
+  },
+  "tagline" : "You Know, for Search"
+}
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:9200/_cat/nodes
+10.0.0.101 27 96 38 0.68 0.26 0.14 cdfhilmrstw * elk101.oldboyedu.com
+10.0.0.102 23 88 38 0.49 0.21 0.14 cdfhilmrstw - elk102.oldboyedu.com
+10.0.0.103 21 88 42 1.25 0.42 0.22 cdfhilmrstw - elk103.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+
+
+
+补充：若集群UUID出现"_na_"状态时，做如下动作，所有节点操作:
+pkill java
+rm -rf  /oldboyedu/data/es7/* /oldboyedu/logs/es7/* /tmp/*
+
+
+
+使用systemctl管理ES服务
+	1.elk101停止ES服务
+pkill java
+
+	2.elk101编写ES启动脚本
+cat > /usr/lib/systemd/system/es7.service <<EOF
+[Unit]
+Description=oldboyedu linux85 es7
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/oldboyedu/softwares/es7/elasticsearch-7.17.5/bin/elasticsearch
+User=oldboyedu
+LimitNOFILE=131070
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+	3.elk101加载脚本
+systemctl daemon-reload
+
+	4.elk101设置开机自启动
+systemctl enable --now es7
+
+	5.elk101查看服务是否正常运行
+systemctl status es7
+ss -ntl
+curl 10.0.0.101:9200/_cat/nodes
+
+
+	6.其他节点使用脚本
+data_rsync.sh /usr/lib/systemd/system/es7.service
+
+
+	7.其他节点使用脚本管理
+pkill java
+systemctl enable --now es7
+systemctl status es7
+
+
+
+
+
+使用oracle JDK管理ES服务:
+	(1)elk101下载JDK环境
+curl -o jdk-8u291-linux-x64.tar.gz http://192.168.15.253/ElasticStack/softwares/binary/jdk-8u291-linux-x64.tar.gz
+
+
+	(2)elk101解压JDK软件包
+tar xf jdk-8u291-linux-x64.tar.gz -C /oldboyedu/softwares/
+
+
+	(3)elk101配置系统环境变量
+[root@elk101.oldboyedu.com ~]# cat /etc/profile.d/jdk.sh 
+#!/bin/bash
+
+export JAVA_HOME=/oldboyedu/softwares/jdk1.8.0_291
+export PATH=$PATH:$JAVA_HOME/bin
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# java -version
+java version "1.8.0_291"
+Java(TM) SE Runtime Environment (build 1.8.0_291-b10)
+Java HotSpot(TM) 64-Bit Server VM (build 25.291-b10, mixed mode)
+[root@elk101.oldboyedu.com ~]# 
+
+
+	(4)elk101修改启动脚本
+cat > /usr/lib/systemd/system/es7.service <<EOF
+[Unit]
+Description=oldboyedu linux85 es7
+After=network.target
+
+[Service]
+Type=simple
+Environment=JAVA_HOME=/oldboyedu/softwares/jdk1.8.0_291
+ExecStart=/oldboyedu/softwares/es7/elasticsearch-7.17.5/bin/elasticsearch
+User=oldboyedu
+LimitNOFILE=131070
+LimitNPROC=8192
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl start es7
+
+
+	(5)elk101重启服务
+systemctl restart es7
+
+
+	(6)elk101查看服务是否正常
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:9200/_cat/nodes
+10.0.0.101 17 74 6 0.17 0.28 0.19 cdfhilmrstw - elk101.oldboyedu.com
+10.0.0.102 11 90 0 0.03 0.03 0.05 cdfhilmrstw * elk102.oldboyedu.com
+10.0.0.103 21 91 0 0.00 0.01 0.05 cdfhilmrstw - elk103.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+
+
+	(7)elk101同步配置到其他节点
+data_rsync.sh /etc/profile.d/jdk.sh
+data_rsync.sh /usr/lib/systemd/system/es7.service
+data_rsync.sh /oldboyedu/softwares/jdk1.8.0_291
+
+
+	(8)其他节点重启服务
+systemctl daemon-reload  && systemctl restart es7
+
+
+
+
+
+
+
+
+修改ES环境的堆(heap)内存大小：
+	(1)elk101修改配置文件
+[root@elk101.oldboyedu.com ~]# vim /oldboyedu/softwares/es7/elasticsearch-7.17.5/config/jvm.options
+...
+-Xms256m
+-Xmx256m
+
+	(2)elk101重启服务并验证堆内存大小，若不配置，默认1GB
+[root@elk101.oldboyedu.com ~]# systemctl restart es7
+[root@elk101.oldboyedu.com ~]# 
+[root@elk101.oldboyedu.com ~]# jmap -heap 15481 | grep MaxHeapSize
+   MaxHeapSize              = 268435456 (256.0MB)
+[root@elk101.oldboyedu.com ~]# 
+
+
+	(3)elk101同步环境到其他节点
+data_rsync.sh /oldboyedu/softwares/es7/elasticsearch-7.17.5/config/jvm.options
+
+
+	(4)其他节点重启服务并验证堆内存大小
+[root@elk102.oldboyedu.com ~]# systemctl restart es7
+[root@elk102.oldboyedu.com ~]# 
+[root@elk102.oldboyedu.com ~]# jmap -heap `jps | awk '/Elasticsearch/{print $1}'` | grep MaxHeapSize
+   MaxHeapSize              = 268435456 (256.0MB)
+[root@elk102.oldboyedu.com ~]# 
+
+
+
+
+ES集群的多实例部署:
+	(1)所有节点准备ES6的工作目录
+install -d /oldboyedu/{data,logs,softwares}/es6 -o oldboyedu -g oldboyedu
+
+	
+	(2)elk101下载ES6软件包
+curl -o elasticsearch-6.8.23.tar.gz http://192.168.15.253/ElasticStack/softwares/binary/elasticsearch-6.8.23.tar.gz
+	
+	
+	(3)elk101解压软件包
+tar xf elasticsearch-6.8.23.tar.gz -C /oldboyedu/softwares/es6/
+chown oldboyedu:oldboyedu -R /oldboyedu/softwares/es6/elasticsearch-6.8.23/
+ 
+	(4)elk101修改配置文件
+[root@elk101.oldboyedu.com ~]# yy /oldboyedu/softwares/es6/elasticsearch-6.8.23/config/elasticsearch.yml 
+cluster.name: oldboyedu-linux85-es6
+node.name: elk101.oldboyedu.com
+path.data: /oldboyedu/data/es6
+path.logs: /oldboyedu/logs/es6
+network.host: 0.0.0.0
+http.port: 19200
+transport.tcp.port: 19300
+discovery.zen.ping.unicast.hosts: ["elk101.oldboyedu.com","elk102.oldboyedu.com","elk103.oldboyedu.com"]
+discovery.zen.minimum_master_nodes: 2
+[root@elk101.oldboyedu.com ~]# 
+
+
+	
+	(5)elk101修改堆内存大小
+[root@elk101.oldboyedu.com ~]# vim /oldboyedu/softwares/es6/elasticsearch-6.8.23/config/jvm.options 
+...
+-Xms256m
+-Xmx256m
+
+
+	(6)elk101编写启动脚本
+cat > /usr/lib/systemd/system/es6.service <<EOF
+[Unit]
+Description=oldboyedu linux85 es6
+After=network.target
+
+[Service]
+Type=simple
+Environment=JAVA_HOME=/oldboyedu/softwares/jdk1.8.0_291
+ExecStart=/oldboyedu/softwares/es6/elasticsearch-6.8.23/bin/elasticsearch
+User=oldboyedu
+LimitNOFILE=131070
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+
+
+	(7)elk101同步配置文件
+	
+data_rsync.sh /oldboyedu/softwares/es6/
+data_rsync.sh /usr/lib/systemd/system/es6.service
+
+
+	(8)修改各节点的配置文件
+[root@elk102.oldboyedu.com ~]# vim  /oldboyedu/softwares/es6/elasticsearch-6.8.23/config/elasticsearch.yml 
+...
+node.name: elk102.oldboyedu.com
+
+	
+[root@elk103.oldboyedu.com ~]# vim  /oldboyedu/softwares/es6/elasticsearch-6.8.23/config/elasticsearch.yml 
+...
+node.name: elk103.oldboyedu.com
+	
+	
+	(9)启动服务
+systemctl daemon-reload && systemctl enable --now es6
+
+
+	(10)查看服务状态
+[root@elk101.oldboyedu.com ~]# curl 10.0.0.101:19200/_cat/nodes
+10.0.0.102 50 77  1 0.58 0.25 0.14 mdi - elk102.oldboyedu.com
+10.0.0.101 59 82  1 0.37 0.25 0.13 mdi * elk101.oldboyedu.com
+10.0.0.103 44 76 42 0.46 0.22 0.12 mdi - elk103.oldboyedu.com
+[root@elk101.oldboyedu.com ~]# 
+
+
+
+
+
+
+查看集群节点的API：
+	curl 10.0.0.101:9200/_cat/nodes
+ 
+查看集群状态:
+	curl 10.0.0.101:9200/_cluster/health 2>/dev/null | jq
+
+
+
+常见报错：
+	1.java.lang.RuntimeException: can not run elasticsearch as root
+报错原因:
+	不能以root用户启动ES服务。
+解决方案:
+	使用普通用户启动服务即可。
+	
+	
+	2.bootstrap check failure [1] of [3]: max file descriptors [4096] for elasticsearch process is too low, increase to at least [65535]
+报错原因:
+	程序默认的的文件打开数量上线过低。
+解决方案:
+	调大文件打开数量上限即可。
+	
+	
+	3.bootstrap check failure [2] of [3]: max virtual memory areas vm.max_map_count [65530] is too low, increase to at least [262144]
+报错原因：
+	内核参数虚拟内存映射过低。
+解决方案：
+	调大内核虚拟内存映射值即可。
+	
+	
+	4.bootstrap check failure [3] of [3]: max number of threads [3795] for user [oldboyedu] is too low, increase to at least [4096]
+报错原因：
+	程序打开的线程数量设置过低。
+解决方案:
+	调大程序打开的线程数量即可。
+	
+	
+	5.initial heap size [268435456] not equal to maximum heap size [1031798784]; this can cause resize pauses and prevents mlockall from locking the entire heap
+报错原因：
+	初始化堆内存和最大堆内存大小不一致。
+解决方案:
+	观察配置是否生效，建议将"-Xms"和"-Xmx"值配置一致。
+	
+	
+	
+	
+	
+	
+今日作业:
+	- 完成课堂的所有练习并整理思维导图;
+	- 使用zabbix监控ES服务
+
+
+扩展作业:
+	- 使用ansible的playbook一键搭建ES6和ES7多实例服务;
+	
+	

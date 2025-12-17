@@ -1,0 +1,111 @@
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: fluentd-conf
+  namespace: logging
+data:
+  containers.input.conf: |-
+      <source>
+        @id fluentd-containers.log
+        @type tail #Fluentd内置的输入方式，其原理是不停地从源文件中获取新的日志
+        path /var/log/containers/*.log #挂载的服务器docker容器日志地址
+        pos_file /var/log/es-containers.log.pos #记录读取的位置
+        tag raw.kubernetes.* #设置日志标签
+        read_from_head true #从头读取
+        <parse> #多行格式化化成JSON
+            @type multi_format  #使用mutil-format-parser解析器插件
+            <pattern>
+                format json #JSON解析器
+                time_key time #指定时间时间的时间字段 
+                time_format %Y-%m-%dT%H:%M:%S.%NZ #时间格式
+            </pattern>
+            <pattern>
+                format /^(?<time>.+)(?<stream>stdout|stder) [^ ]* (?<log>.*)$/
+                time_format %Y-%m-%dT%H:%M:%S.%N%:Z
+            </pattern>
+        </parse>
+      </source>
+      <match raw.kubernetes.**> #匹配tag为raw.kubernetes.**日志信息
+        @id raw.kubernetes
+        @type detect_exceptions #使用detect_exceptions插件处理异常栈信息
+        remove_tag_prefix raw #移除raw前缀
+        message log #指定要处理的日志字段（这里可能是 message 字段）
+        multiline_flush_interval 5 #多行日志刷新间隔为5秒
+      </match>
+      <filter **> #日志拼接
+        @id filter_concat
+        @type concat
+        key message  
+        multiline_end_regexp /\n$/ #以换行符拼接
+      </filter>
+        #添加kubernetesmetadata数据
+      <filter kubernetes.**>
+        @id filter_kubernetes_metadata
+        @type kubernetes_metadata
+      </filter>
+    #修复ES中的JSON字段
+      <filter kubernetes.**>
+        @id filter_parse
+        @type parse #multi-format-paeser多格式解析器插件
+        key_name log #在要解析的日志中指定字段名称
+        reserve_data true #在解析结果中保留原始键值对
+        remove_key_name_field true #key_name解析成功后删除字段
+        <parse>
+          @type multi_format
+          <pattern>
+            format json
+          </pattern>
+          <pattern>
+            format none
+          </pattern>
+        </parse>
+      </filter>
+      <filter kubernetes.**>
+        @type record_transformer
+        remove_keys $.docker.container_id,$.kuernetes.container_image_id,$.kubernetes.pod_id,$.kubernetes.namespace_id,$.kuberetes.master_url,$.kubernetes.labels.pod-template-hash
+      </filter>
+        #只保留具有logging=true标签的Pod日志
+      <filter>
+        @id filter_log
+        @type grep
+        <regexp>
+            key $.kubernetes.labels.logging
+            pattern ^true$
+        </regexp>
+      </filter>
+      <match kubernetes.var.log.containers.*_default_*>
+        @type null  #忽略
+      </match>
+    #监听配置，一般用于日志聚合
+  forward.input.conf: |-
+      <source>
+        @id forward
+        @type forward
+      </source>
+  output.cong: |-
+      <match **>
+        @id elasticsearch
+        @type elasticsearch
+        @log_level info
+        include_tag_key true
+        host elasticsearch-client
+        port 9200
+        user elastic # FLUENT_ELASTICSEARCH_USER | FLUENT_ELASTICSEARCH_PASSWORD
+        password zqk123456
+        logstash_format true
+        logstash_prefix k8s
+        request_timeout 30s
+        <buffer>
+            @type file
+            path /var/log/fluentd-buffers/kubernetes.system.buffer
+            flush_mode interval
+            retry_type exponential_backoff
+            flush_thread_count 2
+            flush_interval 5s
+            retry_forever
+            retry_max_interval 30
+            chunk_limit_size 2M
+            queue_limit_length 8
+            overflow_action block
+        </buffer>
+      </match>

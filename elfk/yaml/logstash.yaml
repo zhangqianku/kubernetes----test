@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: logging
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: logstash
+  template:
+    metadata:
+      labels:
+        app: logstash
+    spec:
+      containers:
+      - name: logstash
+        image: docker.elastic.co/logstash/logstash:8.10.2
+        ports:
+          - containerPort: 5044
+        env:
+          - name: LS_JAVA_OPTS
+            value: "-Xms256m -Xmx2G"
+        resources:
+          requests:
+            cpu: 0.5 
+            memory: 500Mi
+          limits:
+            cpu: 2
+            memory: 2Gi
+        volumeMounts:
+          - name: config
+            mountPath: /usr/share/logstash/config/logstash.yml
+            subPath: "logstash.yml"
+          - name: filter-config
+            mountPath: /usr/share/logstash/config/conf.d
+      volumes:
+        - name: config
+          configMap:
+            name: logstash-config
+        - name: filter-config
+          configMap:
+            name: logstash-filter-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logstash
+  namespace: logging
+spec:
+  ports:
+  - port: 5044
+    protocol: TCP
+    targetPort: 5044
+  selector:
+    app: logstash
